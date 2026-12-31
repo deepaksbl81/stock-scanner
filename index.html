@@ -12,7 +12,7 @@
         .box { background: white; padding: 15px; border-radius: 10px; max-width: 400px; margin: 15px auto; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
         select, button { width: 100%; padding: 12px; margin-top: 10px; font-size: 16px; border-radius: 6px; border: 1px solid #ccc; }
         button { background: #28a745; color: white; border: none; font-weight: bold; cursor: pointer; }
-        button:disabled { background: #999; }
+        button:disabled { background: #999; cursor: not-allowed; }
         #status { margin-top: 5px; font-weight: bold; color: #d9534f; }
         #detectedNames { font-size: 14px; color: #333; margin-top: 5px; font-weight: bold; }
     </style>
@@ -20,7 +20,7 @@
 <body>
 
     <h2>AI स्टॉक स्कैनर V4</h2>
-    
+
     <div class="cam-container">
         <video id="webcam" autoplay playsinline muted></video>
         <canvas id="overlay"></canvas>
@@ -41,7 +41,8 @@
     </div>
 
     <script>
-        const SUPABASE_URL = 'https://supabase.co';
+        // अपना असली Supabase Project URL डालें (उदा: https://xyzcompany.supabase.co)
+        const SUPABASE_URL = 'https://YOUR_PROJECT_REF.supabase.co';
         const SUPABASE_KEY = 'sb_publishable_ycdmDCtMWfYNtN7_j3oKxg_6k5w6xnC';
 
         const video = document.getElementById('webcam');
@@ -55,33 +56,58 @@
         let model = null;
         let supabaseClient = null;
         let currentCount = 0;
+        let avgConfidence = 0;
+        let latestItems = [];
+        let isDetecting = false;
 
         function loadScript(url) {
             return new Promise((resolve, reject) => {
                 const s = document.createElement('script');
                 s.src = url;
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('फ़ाइल लोड नहीं हुई'));
+                s.onerror = () => reject(new Error('फ़ाइल लोड नहीं हुई: ' + url));
                 document.head.appendChild(s);
             });
         }
 
-        async function initApp() {
+        async function startCamera() {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "environment" },
+                return await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: "environment" } },
                     audio: false
                 });
+            } catch (_) {
+                return await navigator.mediaDevices.getUserMedia({
+                    video: true,
+                    audio: false
+                });
+            }
+        }
+
+        function syncCanvasSize() {
+            const rect = video.getBoundingClientRect();
+            const width = Math.round(rect.width) || video.videoWidth || 640;
+            const height = Math.round(rect.height) || video.videoHeight || 480;
+            if (canvas.width !== width || canvas.height !== height) {
+                canvas.width = width;
+                canvas.height = height;
+            }
+        }
+
+        async function initApp() {
+            try {
+                if (!SUPABASE_URL.includes('.supabase.co') || SUPABASE_URL.includes('YOUR_PROJECT_REF')) {
+                    throw new Error('कृपया सही SUPABASE_URL (https://<project-ref>.supabase.co) सेट करें');
+                }
+
+                const stream = await startCamera();
                 video.srcObject = stream;
                 await video.play();
-
-                video.width = video.videoWidth || 640;
-                video.height = video.videoHeight || 480;
-                canvas.width = video.width;
-                canvas.height = video.height;
+                syncCanvasSize();
+                window.addEventListener('resize', syncCanvasSize);
 
                 statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है...";
-                const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
+                const cdn = 'https://cdn.jsdelivr.net/npm/';
                 await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
                 await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
                 await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
@@ -89,14 +115,12 @@
                 supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
                 statusText.innerText = "स्टेप 3: सटीक AI मॉडल तैयार हो रहा है...";
-                // ज्यादा सटीक मॉडल लोड करें
                 model = await cocoSsd.load({ base: 'mobilenet_v2' });
 
                 statusText.style.color = "#28a745";
                 statusText.innerText = "तैयार है! (लाइव स्कैन चालू)";
                 saveBtn.disabled = false;
                 detectObjects();
-
             } catch (err) {
                 statusText.style.color = "red";
                 statusText.innerText = "एरर: " + err.message;
@@ -104,41 +128,70 @@
         }
 
         async function detectObjects() {
+            if (isDetecting) return;
+            isDetecting = true;
+
             try {
-                if (model && video.readyState >= 2) {
-                    // संवेदनशीलता बढ़ाई गई (maxNumBoxes: 20, minScore: 0.3)
-                    const predictions = await model.detect(video, 20, 0.3);
-                    
+                if (model && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+                    syncCanvasSize();
+
+                    const predictions = await model.detect(video, 20, 0.35);
                     ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                    const scaleX = canvas.width / video.videoWidth;
+                    const scaleY = canvas.height / video.videoHeight;
+
                     currentCount = predictions.length;
                     countText.innerText = "लाइव गिनती: " + currentCount;
 
                     let items = [];
+                    let scoreSum = 0;
+
                     predictions.forEach(pred => {
                         const [x, y, width, height] = pred.bbox;
+                        const drawX = x * scaleX;
+                        const drawY = y * scaleY;
+                        const drawW = width * scaleX;
+                        const drawH = height * scaleY;
+
                         ctx.strokeStyle = "#00FF00";
-                        ctx.lineWidth = 4;
-                        ctx.strokeRect(x, y, width, height);
-                        
+                        ctx.lineWidth = 3;
+                        ctx.strokeRect(drawX, drawY, drawW, drawH);
+
+                        const scorePct = Math.round(pred.score * 100);
                         ctx.fillStyle = "#00FF00";
-                        ctx.font = "bold 18px Arial";
-                        ctx.fillText(pred.class + " (" + Math.round(pred.score * 100) + "%)", x, y > 20 ? y - 5 : 20);
+                        ctx.font = "bold 15px Arial";
+                        ctx.fillText(`${pred.class} (${scorePct}%)`, drawX, drawY > 20 ? drawY - 5 : 20);
+
                         items.push(pred.class);
+                        scoreSum += pred.score * 100;
                     });
 
-                    namesText.innerText = items.length > 0 ? "दिख रहा है: " + items.join(', ') : "कोई जानी-पहचानी वस्तु नहीं दिखी (बोतल/कप/फ़ोन दिखाएं)";
+                    latestItems = items;
+                    avgConfidence = currentCount > 0 ? Number((scoreSum / currentCount).toFixed(2)) : 0;
+
+                    namesText.innerText = items.length > 0
+                        ? "दिख रहा है: " + items.join(', ')
+                        : "कोई जानी-पहचानी वस्तु नहीं दिखी (बोतल/कप/फ़ोन दिखाएं)";
                 }
             } catch (e) {
                 namesText.innerText = "स्कैन त्रुटि: " + e.message;
+            } finally {
+                isDetecting = false;
+                setTimeout(() => requestAnimationFrame(detectObjects), 400);
             }
-            setTimeout(() => requestAnimationFrame(detectObjects), 400);
         }
 
         async function saveToDatabase() {
+            if (!supabaseClient) {
+                alert("डेटाबेस क्लाइंट तैयार नहीं है!");
+                return;
+            }
             if (currentCount === 0) {
                 alert("कैमरे के सामने कोई सामान नहीं दिख रहा है!");
                 return;
             }
+
             saveBtn.disabled = true;
             statusText.innerText = "डेटा सेव हो रहा है...";
 
@@ -151,18 +204,24 @@
                     product_id: 'PRD-01',
                     movement_type: moveType,
                     detected_count: currentCount,
-                    confidence_score: 95.0
+                    confidence_score: avgConfidence
                 }]);
 
             if (error) {
                 alert("डेटाबेस एरर: " + error.message);
                 statusText.innerText = "सेव नहीं हुआ!";
             } else {
-                alert("सफलता! " + currentCount + " आइटम डेटाबेस में जुड़ गए।");
+                alert(`सफलता! ${currentCount} आइटम डेटाबेस में जुड़ गए।`);
                 statusText.innerText = "तैयार है! अगला स्कैन करें";
             }
             saveBtn.disabled = false;
         }
+
+        window.addEventListener('beforeunload', () => {
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+            }
+        });
 
         initApp();
     </script>
