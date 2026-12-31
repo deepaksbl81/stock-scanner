@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Mobile Stock Scanner V3</title>
+    <title>AI Mobile Stock Scanner V4</title>
     <style>
         body { font-family: Arial, sans-serif; text-align: center; margin: 0; padding: 15px; background: #f4f6f8; }
         .cam-container { position: relative; width: 100%; max-width: 400px; margin: 0 auto; }
@@ -14,12 +14,12 @@
         button { background: #28a745; color: white; border: none; font-weight: bold; cursor: pointer; }
         button:disabled { background: #999; }
         #status { margin-top: 5px; font-weight: bold; color: #d9534f; }
-        #detectedNames { font-size: 14px; color: #555; margin-top: 5px; }
+        #detectedNames { font-size: 14px; color: #333; margin-top: 5px; font-weight: bold; }
     </style>
 </head>
 <body>
 
-    <h2>AI स्टॉक स्कैनर V3</h2>
+    <h2>AI स्टॉक स्कैनर V4</h2>
     
     <div class="cam-container">
         <video id="webcam" autoplay playsinline muted></video>
@@ -29,7 +29,7 @@
     <div class="box">
         <div id="status">स्टेप 1: कैमरा चालू हो रहा है...</div>
         <h3 id="liveCount" style="margin: 10px 0 5px 0;">लाइव गिनती: 0</h3>
-        <div id="detectedNames">पहचाने गए आइटम: कोई नहीं</div>
+        <div id="detectedNames">स्कैनिंग शुरू होने वाली है...</div>
 
         <select id="movementType">
             <option value="IN">स्टॉक अंदर आया (IN)</option>
@@ -41,8 +41,7 @@
     </div>
 
     <script>
-        // सही Supabase URL (बिना /rest/v1/ के) और आपकी Key
-        const SUPABASE_URL = 'https://suwgmyioczsxocblzjik.supabase.co';
+        const SUPABASE_URL = 'https://supabase.co';
         const SUPABASE_KEY = 'sb_publishable_ycdmDCtMWfYNtN7_j3oKxg_6k5w6xnC';
 
         const video = document.getElementById('webcam');
@@ -69,25 +68,18 @@
 
         async function initApp() {
             try {
-                // 1. कैमरा चालू करें
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: { facingMode: "environment" },
                     audio: false
                 });
                 video.srcObject = stream;
-                
-                await new Promise((resolve) => {
-                    video.onloadedmetadata = () => {
-                        video.width = video.videoWidth;
-                        video.height = video.videoHeight;
-                        canvas.width = video.videoWidth;
-                        canvas.height = video.videoHeight;
-                        resolve();
-                    };
-                });
                 await video.play();
 
-                // 2. AI और Supabase लोड करें
+                video.width = video.videoWidth || 640;
+                video.height = video.videoHeight || 480;
+                canvas.width = video.width;
+                canvas.height = video.height;
+
                 statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है...";
                 const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
                 await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
@@ -96,12 +88,12 @@
 
                 supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-                // 3. AI मॉडल तैयार करें
-                statusText.innerText = "स्टेप 3: AI दिमाग तैयार हो रहा है...";
-                model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+                statusText.innerText = "स्टेप 3: सटीक AI मॉडल तैयार हो रहा है...";
+                // ज्यादा सटीक मॉडल लोड करें
+                model = await cocoSsd.load({ base: 'mobilenet_v2' });
 
                 statusText.style.color = "#28a745";
-                statusText.innerText = "तैयार है! कैमरे के सामने सामान लाएं";
+                statusText.innerText = "तैयार है! (लाइव स्कैन चालू)";
                 saveBtn.disabled = false;
                 detectObjects();
 
@@ -112,33 +104,34 @@
         }
 
         async function detectObjects() {
-            if (model && video.readyState === 4) {
-                const predictions = await model.detect(video);
-                
-                // पुराना बॉक्स साफ करें
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                
-                currentCount = predictions.length;
-                countText.innerText = "लाइव गिनती: " + currentCount;
-
-                let items = [];
-                predictions.forEach(pred => {
-                    const [x, y, width, height] = pred.bbox;
-                    // हरा बॉक्स बनाएं
-                    ctx.strokeStyle = "#00FF00";
-                    ctx.lineWidth = 4;
-                    ctx.strokeRect(x, y, width, height);
+            try {
+                if (model && video.readyState >= 2) {
+                    // संवेदनशीलता बढ़ाई गई (maxNumBoxes: 20, minScore: 0.3)
+                    const predictions = await model.detect(video, 20, 0.3);
                     
-                    // वस्तु का नाम लिखें
-                    ctx.fillStyle = "#00FF00";
-                    ctx.font = "18px Arial";
-                    ctx.fillText(pred.class, x, y > 20 ? y - 5 : 20);
-                    items.push(pred.class);
-                });
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    currentCount = predictions.length;
+                    countText.innerText = "लाइव गिनती: " + currentCount;
 
-                namesText.innerText = items.length > 0 ? "दिख रहा है: " + items.join(', ') : "पहचाने गए आइटम: कोई नहीं";
+                    let items = [];
+                    predictions.forEach(pred => {
+                        const [x, y, width, height] = pred.bbox;
+                        ctx.strokeStyle = "#00FF00";
+                        ctx.lineWidth = 4;
+                        ctx.strokeRect(x, y, width, height);
+                        
+                        ctx.fillStyle = "#00FF00";
+                        ctx.font = "bold 18px Arial";
+                        ctx.fillText(pred.class + " (" + Math.round(pred.score * 100) + "%)", x, y > 20 ? y - 5 : 20);
+                        items.push(pred.class);
+                    });
+
+                    namesText.innerText = items.length > 0 ? "दिख रहा है: " + items.join(', ') : "कोई जानी-पहचानी वस्तु नहीं दिखी (बोतल/कप/फ़ोन दिखाएं)";
+                }
+            } catch (e) {
+                namesText.innerText = "स्कैन त्रुटि: " + e.message;
             }
-            setTimeout(() => requestAnimationFrame(detectObjects), 300);
+            setTimeout(() => requestAnimationFrame(detectObjects), 400);
         }
 
         async function saveToDatabase() {
