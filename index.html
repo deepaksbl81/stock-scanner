@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Mobile Stock Scanner V2</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; margin: 0; padding: 15px; background: #f4f6f8; }
+        video { width: 100%; max-width: 400px; border-radius: 10px; border: 2px solid #333; background: #000; }
+        .box { background: white; padding: 15px; border-radius: 10px; max-width: 400px; margin: 15px auto; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        select, button { width: 100%; padding: 12px; margin-top: 10px; font-size: 16px; border-radius: 6px; border: 1px solid #ccc; }
+        button { background: #28a745; color: white; border: none; font-weight: bold; cursor: pointer; }
+        button:disabled { background: #999; }
+        #status { margin-top: 10px; font-weight: bold; color: #d9534f; }
+    </style>
+</head>
+<body>
+
+    <h2>AI स्टॉक स्कैनर V2</h2>
+    <video id="webcam" autoplay playsinline muted></video>
+
+    <div class="box">
+        <div id="status">स्टेप 1: सिस्टम शुरू हो रहा है...</div>
+        <h3 id="liveCount">लाइव गिनती: 0</h3>
+
+        <select id="movementType">
+            <option value="IN">स्टॉक अंदर आया (IN)</option>
+            <option value="OUT">स्टॉक बाहर गया (OUT)</option>
+            <option value="STATIC_COUNT">गोदाम स्टॉक चेक (STATIC)</option>
+        </select>
+
+        <button id="saveBtn" onclick="saveToDatabase()" disabled>डेटाबेस में सेव करें</button>
+    </div>
+
+    <script>
+        // यहाँ अपनी Supabase डिटेल्स डालें
+        const SUPABASE_URL = 'https://suwgmyioczsxocblzjik.supabase.co/rest/v1/';
+        const SUPABASE_KEY = 'sb_publishable_ycdmDCtMWfYNtN7_j3oKxg_6k5w6xnC';
+
+        const video = document.getElementById('webcam');
+        const statusText = document.getElementById('status');
+        const countText = document.getElementById('liveCount');
+        const saveBtn = document.getElementById('saveBtn');
+
+        let model = null;
+        let supabaseClient = null;
+        let currentCount = 0;
+
+        // बाहरी लाइब्रेरी को सुरक्षित तरीके से लोड करने का फंक्शन
+        function loadScript(url) {
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = url;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error('फ़ाइल लोड नहीं हुई: ' + url));
+                document.head.appendChild(s);
+            });
+        }
+
+        async function initApp() {
+            try {
+                // 1. पहले कैमरा चालू करें
+                statusText.innerText = "स्टेप 1: कैमरा चालू हो रहा है...";
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } },
+                    audio: false
+                });
+                video.srcObject = stream;
+
+                // 2. AI और Supabase लाइब्रेरी लोड करें
+                statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है (5 सेकंड)...";
+                const cdn = 'https://jsdelivr.net' + '/npm/';
+		await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
+		await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+		await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
+
+
+
+                supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+                // 3. सबसे हल्का AI मॉडल शुरू करें
+                statusText.innerText = "स्टेप 3: AI दिमाग तैयार हो रहा है...";
+                model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+
+                statusText.style.color = "#28a745";
+                statusText.innerText = "तैयार है! कैमरे के सामने सामान लाएं";
+                saveBtn.disabled = false;
+                detectObjects();
+
+            } catch (err) {
+                statusText.style.color = "red";
+                statusText.innerText = "एरर: " + err.message;
+            }
+        }
+
+        async function detectObjects() {
+            if (model && video.readyState === 4) {
+                const predictions = await model.detect(video);
+                currentCount = predictions.length;
+                countText.innerText = "लाइव गिनती: " + currentCount;
+            }
+            setTimeout(() => requestAnimationFrame(detectObjects), 300);
+        }
+
+        async function saveToDatabase() {
+            if (currentCount === 0) {
+                alert("कैमरे के सामने कोई सामान नहीं दिख रहा है!");
+                return;
+            }
+            saveBtn.disabled = true;
+            statusText.innerText = "डेटा सेव हो रहा है...";
+
+            const moveType = document.getElementById('movementType').value;
+
+            const { error } = await supabaseClient
+                .from('ai_detection_logs')
+                .insert([{
+                    camera_id: 'MOB-01',
+                    product_id: 'PRD-01',
+                    movement_type: moveType,
+                    detected_count: currentCount,
+                    confidence_score: 95.0
+                }]);
+
+            if (error) {
+                alert("डेटाबेस एरर: " + error.message);
+                statusText.innerText = "सेव नहीं हुआ!";
+            } else {
+                alert("सफलता! " + currentCount + " आइटम डेटाबेस में जुड़ गए।");
+                statusText.innerText = "तैयार है! अगला स्कैन करें";
+            }
+            saveBtn.disabled = false;
+        }
+
+        initApp();
+    </script>
+</body>
+</html>
