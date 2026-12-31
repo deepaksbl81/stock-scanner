@@ -3,25 +3,33 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Mobile Stock Scanner V2</title>
+    <title>AI Mobile Stock Scanner V3</title>
     <style>
         body { font-family: Arial, sans-serif; text-align: center; margin: 0; padding: 15px; background: #f4f6f8; }
-        video { width: 100%; max-width: 400px; border-radius: 10px; border: 2px solid #333; background: #000; }
+        .cam-container { position: relative; width: 100%; max-width: 400px; margin: 0 auto; }
+        video { width: 100%; border-radius: 10px; border: 2px solid #333; background: #000; display: block; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
         .box { background: white; padding: 15px; border-radius: 10px; max-width: 400px; margin: 15px auto; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
         select, button { width: 100%; padding: 12px; margin-top: 10px; font-size: 16px; border-radius: 6px; border: 1px solid #ccc; }
         button { background: #28a745; color: white; border: none; font-weight: bold; cursor: pointer; }
         button:disabled { background: #999; }
-        #status { margin-top: 10px; font-weight: bold; color: #d9534f; }
+        #status { margin-top: 5px; font-weight: bold; color: #d9534f; }
+        #detectedNames { font-size: 14px; color: #555; margin-top: 5px; }
     </style>
 </head>
 <body>
 
-    <h2>AI स्टॉक स्कैनर V2</h2>
-    <video id="webcam" autoplay playsinline muted></video>
+    <h2>AI स्टॉक स्कैनर V3</h2>
+    
+    <div class="cam-container">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+    </div>
 
     <div class="box">
-        <div id="status">स्टेप 1: सिस्टम शुरू हो रहा है...</div>
-        <h3 id="liveCount">लाइव गिनती: 0</h3>
+        <div id="status">स्टेप 1: कैमरा चालू हो रहा है...</div>
+        <h3 id="liveCount" style="margin: 10px 0 5px 0;">लाइव गिनती: 0</h3>
+        <div id="detectedNames">पहचाने गए आइटम: कोई नहीं</div>
 
         <select id="movementType">
             <option value="IN">स्टॉक अंदर आया (IN)</option>
@@ -33,53 +41,62 @@
     </div>
 
     <script>
-        // यहाँ अपनी Supabase डिटेल्स डालें
-        const SUPABASE_URL = 'https://suwgmyioczsxocblzjik.supabase.co/rest/v1/';
+        // सही Supabase URL (बिना /rest/v1/ के) और आपकी Key
+        const SUPABASE_URL = 'https://suwgmyioczsxocblzjik.supabase.co';
         const SUPABASE_KEY = 'sb_publishable_ycdmDCtMWfYNtN7_j3oKxg_6k5w6xnC';
 
         const video = document.getElementById('webcam');
+        const canvas = document.getElementById('overlay');
+        const ctx = canvas.getContext('2d');
         const statusText = document.getElementById('status');
         const countText = document.getElementById('liveCount');
+        const namesText = document.getElementById('detectedNames');
         const saveBtn = document.getElementById('saveBtn');
 
         let model = null;
         let supabaseClient = null;
         let currentCount = 0;
 
-        // बाहरी लाइब्रेरी को सुरक्षित तरीके से लोड करने का फंक्शन
         function loadScript(url) {
             return new Promise((resolve, reject) => {
                 const s = document.createElement('script');
                 s.src = url;
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('फ़ाइल लोड नहीं हुई: ' + url));
+                s.onerror = () => reject(new Error('फ़ाइल लोड नहीं हुई'));
                 document.head.appendChild(s);
             });
         }
 
         async function initApp() {
             try {
-                // 1. पहले कैमरा चालू करें
-                statusText.innerText = "स्टेप 1: कैमरा चालू हो रहा है...";
-				const stream = await navigator.mediaDevices.getUserMedia({
-    				video: { facingMode: "environment" },
-			    	audio: false
-				});
-				video.srcObject = stream;
-				await video.play();
+                // 1. कैमरा चालू करें
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" },
+                    audio: false
+                });
+                video.srcObject = stream;
+                
+                await new Promise((resolve) => {
+                    video.onloadedmetadata = () => {
+                        video.width = video.videoWidth;
+                        video.height = video.videoHeight;
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        resolve();
+                    };
+                });
+                await video.play();
 
-                // 2. AI और Supabase लाइब्रेरी लोड करें
-                statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है (5 सेकंड)...";
+                // 2. AI और Supabase लोड करें
+                statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है...";
                 const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
-				await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
-				await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
-				await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
-
-
+                await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
+                await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+                await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
 
                 supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-                // 3. सबसे हल्का AI मॉडल शुरू करें
+                // 3. AI मॉडल तैयार करें
                 statusText.innerText = "स्टेप 3: AI दिमाग तैयार हो रहा है...";
                 model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
 
@@ -97,8 +114,29 @@
         async function detectObjects() {
             if (model && video.readyState === 4) {
                 const predictions = await model.detect(video);
+                
+                // पुराना बॉक्स साफ करें
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
                 currentCount = predictions.length;
                 countText.innerText = "लाइव गिनती: " + currentCount;
+
+                let items = [];
+                predictions.forEach(pred => {
+                    const [x, y, width, height] = pred.bbox;
+                    // हरा बॉक्स बनाएं
+                    ctx.strokeStyle = "#00FF00";
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(x, y, width, height);
+                    
+                    // वस्तु का नाम लिखें
+                    ctx.fillStyle = "#00FF00";
+                    ctx.font = "18px Arial";
+                    ctx.fillText(pred.class, x, y > 20 ? y - 5 : 20);
+                    items.push(pred.class);
+                });
+
+                namesText.innerText = items.length > 0 ? "दिख रहा है: " + items.join(', ') : "पहचाने गए आइटम: कोई नहीं";
             }
             setTimeout(() => requestAnimationFrame(detectObjects), 300);
         }
