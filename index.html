@@ -69,10 +69,10 @@
 
                 // 2. AI और Supabase लाइब्रेरी लोड करें
                 statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है (5 सेकंड)...";
-                const cdn = 'https://jsdelivr.net' + '/npm/';
-		await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
-		await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
-		await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
+                const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
+				await loadScript(cdn + '@tensorflow/tfjs@4.17.0/dist/tf.min.js');
+				await loadScript(cdn + '@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+				await loadScript(cdn + '@supabase/supabase-js@2/dist/umd/supabase.min.js');
 
 
 
