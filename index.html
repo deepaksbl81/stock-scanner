@@ -61,11 +61,12 @@
             try {
                 // 1. पहले कैमरा चालू करें
                 statusText.innerText = "स्टेप 1: कैमरा चालू हो रहा है...";
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } },
-                    audio: false
-                });
-                video.srcObject = stream;
+				const stream = await navigator.mediaDevices.getUserMedia({
+    			video: { facingMode: "environment" },
+			    audio: false
+				});
+				video.srcObject = stream;
+				await video.play();
 
                 // 2. AI और Supabase लाइब्रेरी लोड करें
                 statusText.innerText = "स्टेप 2: AI इंजन लोड हो रहा है (5 सेकंड)...";
