@@ -62,8 +62,8 @@
                 // 1. पहले कैमरा चालू करें
                 statusText.innerText = "स्टेप 1: कैमरा चालू हो रहा है...";
 				const stream = await navigator.mediaDevices.getUserMedia({
-    			video: { facingMode: "environment" },
-			    audio: false
+    				video: { facingMode: "environment" },
+			    	audio: false
 				});
 				video.srcObject = stream;
 				await video.play();
